@@ -388,7 +388,7 @@ review remains open because the work is uncommitted:
 - [x] BuildTray duplicate-instruction regression — one idle instruction; focused
       `src/view/hud/uiRevamp.test.ts` construction-guidance assertion is 14/14,
       with the focused TypeScript check passing.
-- [x] `rtk npm run test:e2e` after all source changes — 1 file, 15/15 tests,
+- [x] `npm run test:e2e` after all source changes — 1 file, 15/15 tests,
       7.88s.
 - [x] Final Luna mobile fixes — TypeScript pass; build passed with 4,838 modules;
       lint passed; diff check passed. The only build note is the existing large
@@ -429,9 +429,7 @@ review remains open because the work is uncommitted:
 The settled panel tree's canonical owners, shared primitives, and deliberate
 map/research/direct-manipulation exceptions remain the design baseline. The
 browser/public-dev/deployment/master-route gates above are complete for the
-supplied QA evidence. The browser-comment remediation map is maintained in
-`docs/UI_BROWSER_COMMENT_REMEDIATION.md`; it is the source of truth for the
-per-comment acceptance criteria and current verification status.
+supplied QA evidence.
 
 ## AI mockup policy
 

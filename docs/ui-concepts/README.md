@@ -49,8 +49,7 @@ or copy coordinates from pixels.
   paths.
 
 The complete ownership, migration, responsive, and non-regression contract is in
-[`../ui-revamp-design-system.md`](../ui-revamp-design-system.md) and
-[`../UI_STREAMLINE_IMPLEMENTATION_PLAN.md`](../UI_STREAMLINE_IMPLEMENTATION_PLAN.md).
+[`../ui-revamp-design-system.md`](../ui-revamp-design-system.md).
 
 ## Responsive review matrix
 
