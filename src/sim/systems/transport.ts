@@ -14,38 +14,58 @@ interface DemandEndpoint {
   regionId?: string
 }
 
-interface HeapEntry { node: number; cost: number }
-
+/** Binary heap over two flat arrays, so a route search allocates nothing per visit. */
 class MinHeap {
-  private readonly values: HeapEntry[] = []
-  get size(): number { return this.values.length }
-  clear(): void { this.values.length = 0 }
-  push(value: HeapEntry): void {
-    let index = this.values.push(value) - 1
+  private nodes = new Int32Array(1024)
+  private costs = new Float64Array(1024)
+  size = 0
+  /** Cost of the entry last returned by `pop`. */
+  poppedCost = 0
+  clear(): void { this.size = 0 }
+  push(node: number, cost: number): void {
+    if (this.size === this.nodes.length) this.grow()
+    const { nodes, costs } = this
+    let index = this.size++
     while (index > 0) {
       const parent = (index - 1) >> 1
-      if (this.values[parent]!.cost <= value.cost) break
-      this.values[index] = this.values[parent]!
+      if (costs[parent]! <= cost) break
+      nodes[index] = nodes[parent]!
+      costs[index] = costs[parent]!
       index = parent
     }
-    this.values[index] = value
+    nodes[index] = node
+    costs[index] = cost
   }
-  pop(): HeapEntry | undefined {
-    const first = this.values[0]
-    const last = this.values.pop()
-    if (!first || !last || this.values.length === 0) return first
+  pop(): number {
+    const { nodes, costs } = this
+    const first = nodes[0]!
+    this.poppedCost = costs[0]!
+    const size = --this.size
+    if (size === 0) return first
+    const node = nodes[size]!
+    const cost = costs[size]!
     let index = 0
     while (true) {
       const left = index * 2 + 1
-      if (left >= this.values.length) break
+      if (left >= size) break
       const right = left + 1
-      const child = right < this.values.length && this.values[right]!.cost < this.values[left]!.cost ? right : left
-      if (this.values[child]!.cost >= last.cost) break
-      this.values[index] = this.values[child]!
+      const child = right < size && costs[right]! < costs[left]! ? right : left
+      if (costs[child]! >= cost) break
+      nodes[index] = nodes[child]!
+      costs[index] = costs[child]!
       index = child
     }
-    this.values[index] = last
+    nodes[index] = node
+    costs[index] = cost
     return first
+  }
+  private grow(): void {
+    const nodes = new Int32Array(this.nodes.length * 2)
+    const costs = new Float64Array(nodes.length)
+    nodes.set(this.nodes)
+    costs.set(this.costs)
+    this.nodes = nodes
+    this.costs = costs
   }
 }
 
@@ -155,20 +175,21 @@ function routesFrom(
   }
   if (remaining === 0) return
   costs[from] = 0
-  heap.push({ node: from, cost: 0 })
+  heap.push(from, 0)
   while (heap.size > 0) {
-    const current = heap.pop()!
-    if (current.cost !== costs[current.node]) continue
-    if (targets[current.node]) {
+    const node = heap.pop()
+    const cost = heap.poppedCost
+    if (cost !== costs[node]) continue
+    if (targets[node]) {
       remaining--
       if (remaining === 0) break
     }
-    for (const next of adjacent[current.node]!) {
-      const candidate = current.cost + edgeCosts[next]!
+    for (const next of adjacent[node]!) {
+      const candidate = cost + edgeCosts[next]!
       if (candidate >= costs[next]!) continue
       costs[next] = candidate
-      before[next] = current.node
-      heap.push({ node: next, cost: candidate })
+      before[next] = node
+      heap.push(next, candidate)
     }
   }
 }
@@ -246,18 +267,58 @@ function accessForSegment(network: RoadNetworkSnapshot, flow: Float64Array, segm
   return Math.max(MIN_ACCESS, 1 - pressure * 0.25)
 }
 
-/** Deterministic daily transport assignment. It never observes renderer state. */
-export function tickTransport(state: SimState, diagnostics?: TransportAssignmentDiagnostics): SimState {
-  if (!usesCompactWorld(state)) return { ...state, transport: emptyTransport(state.day) }
-  const world = state.map.world!
-  const network = compileRoadNetwork(world, state.config.drivingSide ?? 'left')
-  const segmentById = new Map(network.segments.map((segment) => [segment.id, segment.index]))
-  const endpoints = endpointsFor(state, network, segmentById)
-  const flow = assignment(state, network, endpoints, segmentAdjacency(network, segmentById), diagnostics)
+interface TrafficPlan {
+  /** Everything the assignment reads besides the network itself. */
+  seed: number
+  origins: readonly number[]
+  weights: readonly number[]
+  flow: Float64Array
+  segmentLoads: TransportRuntimeState['segmentLoads']
+  junctionLoads: TransportRuntimeState['junctionLoads']
+}
+
+interface NetworkTraffic {
+  segmentById: ReadonlyMap<string, number>
+  adjacent: readonly number[][]
+  last?: TrafficPlan
+}
+
+// A compiled network is frozen and replaced whenever a road changes, so its
+// identity is the exact revision key and stale traffic goes with it.
+const trafficByNetwork = new WeakMap<RoadNetworkSnapshot, NetworkTraffic>()
+
+function trafficFor(network: RoadNetworkSnapshot): NetworkTraffic {
+  let traffic = trafficByNetwork.get(network)
+  if (!traffic) {
+    const segmentById = new Map(network.segments.map((segment) => [segment.id, segment.index]))
+    traffic = { segmentById, adjacent: segmentAdjacency(network, segmentById) }
+    trafficByNetwork.set(network, traffic)
+  }
+  return traffic
+}
+
+function sameValues(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index])
+}
+
+/** Assign traffic, or reuse yesterday's when no road, origin or weight moved. */
+function trafficPlan(
+  state: SimState,
+  network: RoadNetworkSnapshot,
+  endpoints: readonly DemandEndpoint[],
+  traffic: NetworkTraffic,
+  diagnostics?: TransportAssignmentDiagnostics,
+): TrafficPlan {
+  const origins = endpoints.map((endpoint) => endpoint.segment)
+  const weights = endpoints.map((endpoint) => endpoint.weight)
+  const last = traffic.last
+  if (!diagnostics && last && last.seed === state.seed &&
+    sameValues(last.origins, origins) && sameValues(last.weights, weights)) return last
+  const flow = assignment(state, network, endpoints, traffic.adjacent, diagnostics)
   const junctionLoads = network.junctions.map((junction) => {
     let pressure = 0
     for (const segmentId of junction.segmentIds) {
-      const segmentIndex = segmentById.get(segmentId)
+      const segmentIndex = traffic.segmentById.get(segmentId)
       if (segmentIndex === undefined) continue
       const segment = network.segments[segmentIndex]
       if (!segment) continue
@@ -265,6 +326,28 @@ export function tickTransport(state: SimState, diagnostics?: TransportAssignment
     }
     return { junctionId: junction.index, queuePressure: pressure }
   })
+  const segmentLoads = network.segments.map((segment) => {
+    const segmentFlow = flow[segment.index]!
+    const utilization = segmentFlow / Math.max(1, segment.profile.capacityPerDay)
+    return {
+      segmentId: segment.index,
+      flow: segmentFlow,
+      capacity: segment.profile.capacityPerDay,
+      utilization,
+      travelTimeMult: 1 + 0.85 * Math.min(4, utilization * utilization),
+    }
+  })
+  traffic.last = { seed: state.seed, origins, weights, flow, segmentLoads, junctionLoads }
+  return traffic.last
+}
+
+/** Deterministic daily transport assignment. It never observes renderer state. */
+export function tickTransport(state: SimState, diagnostics?: TransportAssignmentDiagnostics): SimState {
+  if (!usesCompactWorld(state)) return { ...state, transport: emptyTransport(state.day) }
+  const network = compileRoadNetwork(state.map.world!, state.config.drivingSide ?? 'left')
+  const traffic = trafficFor(network)
+  const endpoints = endpointsFor(state, network, traffic.segmentById)
+  const { flow, segmentLoads, junctionLoads } = trafficPlan(state, network, endpoints, traffic, diagnostics)
   const cityAccess: Record<string, number> = {}
   const facilityAccess: Record<string, number> = {}
   const regionValues = new Map<string, number[]>()
@@ -282,17 +365,7 @@ export function tickTransport(state: SimState, diagnostics?: TransportAssignment
       version: 1,
       day: state.day,
       networkRevision: network.revision,
-      segmentLoads: network.segments.map((segment) => {
-        const segmentFlow = flow[segment.index]!
-        const utilization = segmentFlow / Math.max(1, segment.profile.capacityPerDay)
-        return {
-          segmentId: segment.index,
-          flow: segmentFlow,
-          capacity: segment.profile.capacityPerDay,
-          utilization,
-          travelTimeMult: 1 + 0.85 * Math.min(4, utilization * utilization),
-        }
-      }),
+      segmentLoads,
       junctionLoads,
       regionCongestion,
       cityAccess,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createGame } from '../createGame'
 import { roundTripState } from '../save'
+import { compileRoadNetwork } from '../world/roadNetwork'
 import { tickChipDeliveries } from './chips'
 import {
   tickTransport,
@@ -36,6 +37,23 @@ describe('canonical transport congestion', () => {
     expect(diagnostics.endpointCount).toBeGreaterThan(1)
     expect(diagnostics.shortestPathTraversals).toBeLessThanOrEqual(diagnostics.endpointCount * 3)
     expect(diagnostics.demandRouteCount).toBeGreaterThan(diagnostics.shortestPathTraversals)
+  })
+
+  it('sends traffic another way the day a road is cut, even with yesterday remembered', () => {
+    const before = tickTransport(compactState(9_109))
+    const world = before.map.world!
+    const { segmentLoads } = before.transport
+    const busiest = segmentLoads.reduce((best, load) => (load.flow > best.flow ? load : best))
+    const { tileIds } = compileRoadNetwork(world).segments[busiest.segmentId]!
+    const cut = tileIds[Math.floor(tileIds.length / 2)]!
+    world.beginBatch().patchTerrain(cut, { transport: world.getTransport(cut) & ~0xff }).commit()
+
+    const after = tickTransport(before)
+    expect(after.transport.networkRevision).toBeGreaterThan(before.transport.networkRevision)
+    expect(after.transport.segmentLoads).not.toEqual(segmentLoads)
+    // A reloaded world has nothing remembered, so its routes are worked out from scratch.
+    const { networkRevision: _, ...fresh } = tickTransport(roundTripState(before)).transport
+    expect(after.transport).toMatchObject(fresh)
   })
 
   it('keeps gameplay multipliers within their specified bounds', () => {
