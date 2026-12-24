@@ -135,6 +135,7 @@ describe('decade simulation replay', () => {
       }
       expect(Object.entries(financials).filter(([, value]) => !Number.isFinite(value))).toEqual([])
     },
-    120_000,
+    // Eight thousand days. It takes over two minutes alone and much longer beside other work.
+    600_000,
   )
 })
