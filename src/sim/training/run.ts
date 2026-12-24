@@ -71,7 +71,7 @@ function runPriority(run: TrainingPfContender): number {
 
 function runPfCap(run: TrainingPfContender): number {
   const cap = run.design.compute.pfPerDay;
-  if (Number.isFinite(cap) && cap > 0) return cap;
+  if (cap !== undefined && Number.isFinite(cap) && cap > 0) return cap;
   return Number.POSITIVE_INFINITY;
 }
 

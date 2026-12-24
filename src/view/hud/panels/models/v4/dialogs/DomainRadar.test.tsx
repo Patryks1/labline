@@ -9,9 +9,9 @@ describe("DomainRadar specialist pull", () => {
       createElement(DomainRadar, {
         requested: { code: 80, math: 10, chat: 10 },
         available: {
-          code: { uniqueMTok: 100, syntheticShare: 0 },
-          math: { uniqueMTok: 40, syntheticShare: 0 },
-          chat: { uniqueMTok: 40, syntheticShare: 0 },
+          code: { uniqueMTok: 100, syntheticShare: 0, quality: 0.7, syntheticDepth: 0, verifiedShare: 0 },
+          math: { uniqueMTok: 40, syntheticShare: 0, quality: 0.7, syntheticDepth: 0, verifiedShare: 0 },
+          chat: { uniqueMTok: 40, syntheticShare: 0, quality: 0.7, syntheticDepth: 0, verifiedShare: 0 },
         },
       }),
     );
