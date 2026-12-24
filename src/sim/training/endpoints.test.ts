@@ -513,7 +513,8 @@ describe("V4 endpoints", () => {
     expect(closed.result.ok && opened.result.ok).toBe(true);
     if (!closed.result.ok || !opened.result.ok) return;
     expect(opened.state.player.brandTrust).toBeGreaterThan(closed.state.player.brandTrust);
-    expect(opened.state.player.models.find((model) => model.id === opened.result.id)?.openWeights).toBe(
+    const openedId = opened.result.id;
+    expect(opened.state.player.models.find((model) => model.id === openedId)?.openWeights).toBe(
       true,
     );
   });

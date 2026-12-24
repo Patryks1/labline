@@ -21,6 +21,7 @@ function vm(partial: Partial<EndpointCardVM> & Pick<EndpointCardVM, "id" | "stat
   return {
     name: partial.id,
     policy: "single",
+    openWeights: false,
     memberNames: ["Atlas"],
     revenuePerDay: 1000,
     share: 0.1,
