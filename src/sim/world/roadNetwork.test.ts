@@ -102,6 +102,20 @@ describe('compiled road network', () => {
     expect(world.roadRevision).toBe(initialRoadRevision + 1)
     expect(compileRoadNetwork(world)).not.toBe(initial)
   })
+
+  it('drops old road revisions but rebuilds them identically', () => {
+    const source = { staticWorld: networkFixture(), roadRevision: 0 }
+    const kept = compileRoadNetwork(source)
+    expect(compileRoadNetwork(source)).toBe(kept)
+    for (let revision = 1; revision <= 4; revision++) {
+      source.roadRevision = revision
+      compileRoadNetwork(source)
+    }
+    source.roadRevision = 0
+    const rebuilt = compileRoadNetwork(source)
+    expect(rebuilt).not.toBe(kept)
+    expect(rebuilt).toEqual(kept)
+  })
 })
 
 describe('generator V5 transport hierarchy', () => {

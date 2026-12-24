@@ -144,6 +144,7 @@ const STEPS = [
 ] as const
 
 type NormalizedSource = RoadNetworkCompileSource & { readonly identity: object }
+const MAX_CACHED_REVISIONS = 4
 const cache = new WeakMap<object, Map<string, RoadNetworkSnapshot>>()
 
 function normalizeSource(source: StaticWorld | RoadNetworkCompileSource): NormalizedSource {
@@ -613,6 +614,12 @@ export function compileRoadNetwork(
   let sourceCache = cache.get(normalized.identity)
   if (!sourceCache) { sourceCache = new Map(); cache.set(normalized.identity, sourceCache) }
   sourceCache.set(cacheKey, snapshot)
+  // A growing city rewrites roads every few days. Old road maps are never read
+  // again, so keep only the latest few instead of every one of the campaign.
+  for (const key of sourceCache.keys()) {
+    if (sourceCache.size <= MAX_CACHED_REVISIONS) break
+    sourceCache.delete(key)
+  }
   return snapshot
 }
 
