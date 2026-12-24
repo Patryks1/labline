@@ -143,6 +143,9 @@ const STEPS = [
   [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1],
 ] as const
 
+/** STEPS indexes in ascending tile order, so neighbour lists need no sort. */
+const NEIGHBOR_ORDER = [7, 0, 1, 6, 2, 5, 4, 3] as const
+
 type NormalizedSource = RoadNetworkCompileSource & { readonly identity: object }
 const MAX_CACHED_REVISIONS = 4
 const cache = new WeakMap<object, Map<string, RoadNetworkSnapshot>>()
@@ -335,27 +338,20 @@ export function compileRoadNetwork(
     topology[id] &= ~(1 << direction)
     topology[next] &= ~(1 << ((direction + 4) & 7))
   }
-  const connected = (a: number, b: number) => {
-    const ax = a % width
-    const ay = Math.floor(a / width)
-    const bx = b % width
-    const by = Math.floor(b / width)
-    const dx = bx - ax
-    const dy = by - ay
-    const direction = STEPS.findIndex(([sx, sy]) => sx === dx && sy === dy)
-    return direction >= 0 && (topology[a]! & (1 << direction)) !== 0
-  }
+  // Direction bits follow STEPS: 2 east, 3 south-east, 4 south, 5 south-west, 6 west.
+  const connected = (from: number, direction: number) => (topology[from]! & (1 << direction)) !== 0
   for (let y = 0; y < height - 1; y++) {
     for (let x = 0; x < width - 1; x++) {
       const nw = y * width + x
       const ne = nw + 1
+      if (!connected(nw, 3) && !connected(ne, 5)) continue
       const sw = nw + width
       const se = sw + 1
-      if (connected(nw, se) && ((connected(nw, ne) && connected(ne, se)) ||
-        (connected(nw, sw) && connected(sw, se)))) unlink(nw, 3)
-      if (connected(ne, sw) && ((connected(ne, nw) && connected(nw, sw)) ||
-        (connected(ne, se) && connected(se, sw)))) unlink(ne, 5)
-      if (connected(nw, se) && connected(ne, sw)) {
+      if (connected(nw, 3) && ((connected(nw, 2) && connected(ne, 4)) ||
+        (connected(nw, 4) && connected(sw, 2)))) unlink(nw, 3)
+      if (connected(ne, 5) && ((connected(ne, 6) && connected(nw, 4)) ||
+        (connected(ne, 4) && connected(se, 6)))) unlink(ne, 5)
+      if (connected(nw, 3) && connected(ne, 5)) {
         const nwClass = Math.min(roadClass(values[nw]!), roadClass(values[se]!))
         const neClass = Math.min(roadClass(values[ne]!), roadClass(values[sw]!))
         if (nwClass >= neClass) unlink(ne, 5)
@@ -365,16 +361,17 @@ export function compileRoadNetwork(
   }
   const connectedNeighbors = (id: number): number[] => {
     const result: number[] = []
+    if (topology[id] === 0) return result
     const x = id % width
     const y = Math.floor(id / width)
-    for (let direction = 0; direction < STEPS.length; direction++) {
+    for (const direction of NEIGHBOR_ORDER) {
       if ((topology[id]! & (1 << direction)) === 0) continue
       const [dx, dy] = STEPS[direction]!
       const nx = x + dx
       const ny = y + dy
       if (nx >= 0 && ny >= 0 && nx < width && ny < height) result.push(ny * width + nx)
     }
-    return result.sort((a, b) => a - b)
+    return result
   }
   const degree = (id: number) => {
     let bits = topology[id]!
@@ -558,20 +555,19 @@ export function compileRoadNetwork(
   let read = 0
   let write = 0
   for (let id = 0; id < size; id++) if (segmentAtTile[id]! >= 0) { accessDistanceByTile[id] = 0; queue[write++] = id }
+  const reach = (next: number, from: number) => {
+    if (accessDistanceByTile[next]! !== 0xffff) return
+    accessDistanceByTile[next] = Math.min(0xfffe, accessDistanceByTile[from]! + 1)
+    nearestSegmentByTile[next] = nearestSegmentByTile[from]!
+    queue[write++] = next
+  }
   while (read < write) {
     const id = queue[read++]!
     const x = id % width
-    const y = Math.floor(id / width)
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
-      const nx = x + dx
-      const ny = y + dy
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
-      const next = ny * width + nx
-      if (accessDistanceByTile[next]! !== 0xffff) continue
-      accessDistanceByTile[next] = Math.min(0xfffe, accessDistanceByTile[id]! + 1)
-      nearestSegmentByTile[next] = nearestSegmentByTile[id]!
-      queue[write++] = next
-    }
+    if (id >= width) reach(id - width, id)
+    if (x + 1 < width) reach(id + 1, id)
+    if (id + width < size) reach(id + width, id)
+    if (x > 0) reach(id - 1, id)
   }
 
   const terminals: RoadTerminal[] = []
