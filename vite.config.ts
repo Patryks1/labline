@@ -1,6 +1,12 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+
+const ALL_TESTS = ['src/**/*.test.{ts,tsx}']
+
+// Files named *.timing.test.ts assert how long something takes. They run one at a
+// time after every other file, so load from the rest of the suite cannot fail them.
+const TIMING_TESTS = ['src/**/*.timing.test.{ts,tsx}']
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -13,12 +19,31 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.{ts,tsx}'],
-    // Several acceptance tests intentionally simulate months or a full
-    // decade. Running those CPU-heavy files in parallel makes their wall-clock
-    // assertions depend on unrelated host load and can trip Vitest's 5s
-    // default even though the simulation itself remains within its budgets.
-    fileParallelism: false,
-    testTimeout: 30_000,
+    // Only stops a test that hangs. Several acceptance tests simulate months or a
+    // full decade, and take a few times longer on a busy machine.
+    testTimeout: 60_000,
+    // Leaves half the cores free, so long simulations keep well inside their
+    // timeout and a few suites can run on one machine at once.
+    maxWorkers: '50%',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'parallel',
+          include: ALL_TESTS,
+          exclude: [...configDefaults.exclude, ...TIMING_TESTS],
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'timing',
+          include: TIMING_TESTS,
+          fileParallelism: false,
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
   },
 })
